@@ -200,7 +200,7 @@ constexpr int VU_GAP_BEFORE_TEXT = 10;
 constexpr int DEFAULT_PROGRESS_BAR_HEIGHT = 6;
 constexpr int DEFAULT_PROGRESS_BAR_GAP = 6; // gap between artist text and the bar
 constexpr int PROGRESS_UPDATE_MS = 1000; // how often the bar redraws
-constexpr int NUMERIC_PROGRESS_UPDATE_MS = 250; 
+constexpr int NUMERIC_PROGRESS_UPDATE_MS = 250;
 
 constexpr int TRACK_CHANGE_TRANSITION_MS = 300;
 
@@ -214,10 +214,25 @@ constexpr bool DEFAULT_ENABLE_BROWSER_MEDIA_SOURCES = false;
 //"308046B0AF4A39CB" is firefox, this will hopefully be fixed in the future
 //https://bugzilla.mozilla.org/show_bug.cgi?id=2065866
 const char *const DEFAULT_MUSIC_SYSTEMS[] = {
-	"spotify", "youtube", "ytm", "applemusic", "cider", "focal", "vlc", "qqmusic",
+	"spotify",
+	"youtube",
+	"ytm",
+	"applemusic",
+	"cider",
+	"focal",
+	"vlc",
+	"qqmusic",
 };
 const char *const DEFAULT_BROWSER_SOURCES[] = {
-	"operagx", "opera", "brave", "safari", "msedge", "explorer", "firefox", "308046B0AF4A39CB", "chrome",
+	"operagx",
+	"opera",
+	"brave",
+	"safari",
+	"msedge",
+	"explorer",
+	"firefox",
+	"308046B0AF4A39CB",
+	"chrome",
 };
 
 ULONG_PTR g_gdiplusToken = 0;
@@ -1307,6 +1322,18 @@ static float MeasureTextWidth(Graphics &g, const std::wstring &text, Font &font)
 	RectF measured;
 	g.MeasureString(text.c_str(), -1, &font, PointF(0, 0), sf.get(), &measured);
 	return measured.Width;
+}
+
+static float DigitCenterOffset(Font &font)
+{
+	FontFamily fam;
+	font.GetFamily(&fam);
+	std::unique_ptr<StringFormat> sf(StringFormat::GenericTypographic()->Clone());
+	GraphicsPath path;
+	path.AddString(L"0", -1, &fam, font.GetStyle(), font.GetSize(), PointF(0, 0), sf.get());
+	RectF bounds;
+	path.GetBounds(&bounds);
+	return bounds.Y + bounds.Height * 0.5f;
 }
 
 static void DrawProgressBar(Graphics &g, spotify_source *ctx, const AppearanceSettings &s, const Rect &barRect)
@@ -2443,9 +2470,9 @@ static void compose_bitmap_impl(spotify_source *ctx, const std::string &title, c
 	int artistLineH = s.show_song_artist_single_line ? 0 : (artistSize + s.artist_line_spacing);
 	int albumLineH = hasAlbum ? (albumSize + s.album_line_spacing) : 0;
 	bool timeBesideBar = s.show_numeric_progress && s.show_progress_bar && !s.vertical_layout;
-	int timeLineH = !s.show_numeric_progress ? 0 : timeBesideBar ? (int)std::ceil(timeFont.GetHeight(&g)) : (timeSize + s.time_line_spacing);
+	int timeLineH = s.show_numeric_progress ? (timeSize + s.time_line_spacing) : 0;
 	int barH = s.show_progress_bar ? s.progress_bar_height : 0;
-	int progressContentH = s.vertical_layout ? (timeLineH + barH) : std::max(timeLineH, barH);
+	int progressContentH = timeBesideBar ? barH : (timeLineH + barH);
 	int progressH = (s.show_progress_bar || s.show_numeric_progress) ? (s.progress_bar_gap + progressContentH) : 0;
 	int blockH = titleLineH + artistLineH + albumLineH + progressH;
 
@@ -2639,9 +2666,12 @@ static void compose_bitmap_impl(spotify_source *ctx, const std::string &title, c
 				timeX = textX + progressW + s.time_line_spacing;
 			}
 			if (s.show_progress_bar)
-				progressBarRect = Rect(textX, progressY + (progressContentH - barH) / 2, progressW, barH);
-			if (s.show_numeric_progress)
-				timeRect = RectF((REAL)timeX, (REAL)(progressY + (progressContentH - timeLineH) / 2), (REAL)std::max(1, textX + progressAvailW - timeX), (REAL)timeLineH);
+				progressBarRect = Rect(textX, progressY, progressW, barH);
+			if (s.show_numeric_progress) {
+				const int timeY = timeBesideBar ? (int)std::lround(progressY + barH * 0.5 - DigitCenterOffset(timeFont)) : progressY;
+				const int timeH = timeBesideBar ? (int)std::ceil(timeFont.GetHeight(&g)) : timeLineH;
+				timeRect = RectF((REAL)timeX, (REAL)timeY, (REAL)std::max(1, textX + progressAvailW - timeX), (REAL)timeH);
+			}
 		}
 
 		centerText = false;
@@ -3497,102 +3527,102 @@ static const char *spotify_source_get_name(void *)
 static const char *const kSettingsIntKeys[] = {
 	"title_color",
 	"artist_color",
-	"album_color", 
-	"bg_color", 
-	"bg_opacity", 
-	"background_corner_radius", 
-	"album_art_corner_radius", 
-	"card_width", 
-	"card_height", 
-	"text_offset_y", 
-	"title_line_spacing", 
-	"artist_line_spacing", 
-	"album_line_spacing", 
-	"progress_bar_gap", 
-	"progress_bar_height", 
-	"scroll_speed_ms", 
-	"vu_color", 
-	"vu_update_ms", 
-	"vu_randomness", 
-	"vu_width", 
-	"vu_height", 
-	"vu_bar_count", 
-	"progress_fill_color", 
-	"progress_bg_color", 
-	"autohide_after_s", 
-	"title_outline_size", 
-	"title_outline_color", 
-	"artist_outline_size", 
-	"artist_outline_color", 
-	"album_outline_size", 
-	"album_outline_color", 
-	"time_color", 
-	"time_outline_size", 
-	"time_outline_color", 
-	"time_line_spacing", 
-	"album_art_bg_blur", 
-	"vhs_intensity", 
-	"vhs_chroma_aberration", 
-	"vhs_smear_amount", 
-	"vhs_scanline_spacing", 
-	"vhs_scanline_intensity", 
-	"vhs_tracking_min_interval_s", 
-	"vhs_tracking_max_interval_s", 
-	"vhs_tracking_line_min_count", 
-	"vhs_tracking_line_max_count", 
-	"vhs_tracking_line_gap", 
-	"vhs_tracking_min_thickness", 
-	"vhs_tracking_max_thickness", 
-	"vhs_glitch_chance_pct", 
-	"vhs_glitch_max_bands", 
-	"vhs_grain_amount", 
-	"eightmm_intensity", 
-	"eightmm_light_leak_intensity", 
-	"eightmm_scratch_intensity", 
-	"eightmm_dust_intensity", 
-	"eightmm_scratch_max_count", 
-	"eightmm_dust_max_count", 
-	"duotone_shadow_color", 
-	"duotone_highlight_color", 
-	"duotone_intensity", 
-	"bw_desaturation", 
-	"bw_contrast", 
-	"glitch_intensity", 
-	"glitch_pixel_sort_chance", 
-	"glitch_pixel_sort_max_rows", 
-	"glitch_pixel_sort_threshold", 
-	"glitch_tear_chance", 
-	"glitch_tear_max_count", 
-	"glitch_tear_max_height", 
-	"glitch_tear_max_offset", 
-	"glitch_tear_duplicate_chance", 
-	"glitch_channel_block_chance", 
-	"glitch_channel_block_max_count", 
-	"glitch_channel_block_max_size", 
+	"album_color",
+	"bg_color",
+	"bg_opacity",
+	"background_corner_radius",
+	"album_art_corner_radius",
+	"card_width",
+	"card_height",
+	"text_offset_y",
+	"title_line_spacing",
+	"artist_line_spacing",
+	"album_line_spacing",
+	"progress_bar_gap",
+	"progress_bar_height",
+	"scroll_speed_ms",
+	"vu_color",
+	"vu_update_ms",
+	"vu_randomness",
+	"vu_width",
+	"vu_height",
+	"vu_bar_count",
+	"progress_fill_color",
+	"progress_bg_color",
+	"autohide_after_s",
+	"title_outline_size",
+	"title_outline_color",
+	"artist_outline_size",
+	"artist_outline_color",
+	"album_outline_size",
+	"album_outline_color",
+	"time_color",
+	"time_outline_size",
+	"time_outline_color",
+	"time_line_spacing",
+	"album_art_bg_blur",
+	"vhs_intensity",
+	"vhs_chroma_aberration",
+	"vhs_smear_amount",
+	"vhs_scanline_spacing",
+	"vhs_scanline_intensity",
+	"vhs_tracking_min_interval_s",
+	"vhs_tracking_max_interval_s",
+	"vhs_tracking_line_min_count",
+	"vhs_tracking_line_max_count",
+	"vhs_tracking_line_gap",
+	"vhs_tracking_min_thickness",
+	"vhs_tracking_max_thickness",
+	"vhs_glitch_chance_pct",
+	"vhs_glitch_max_bands",
+	"vhs_grain_amount",
+	"eightmm_intensity",
+	"eightmm_light_leak_intensity",
+	"eightmm_scratch_intensity",
+	"eightmm_dust_intensity",
+	"eightmm_scratch_max_count",
+	"eightmm_dust_max_count",
+	"duotone_shadow_color",
+	"duotone_highlight_color",
+	"duotone_intensity",
+	"bw_desaturation",
+	"bw_contrast",
+	"glitch_intensity",
+	"glitch_pixel_sort_chance",
+	"glitch_pixel_sort_max_rows",
+	"glitch_pixel_sort_threshold",
+	"glitch_tear_chance",
+	"glitch_tear_max_count",
+	"glitch_tear_max_height",
+	"glitch_tear_max_offset",
+	"glitch_tear_duplicate_chance",
+	"glitch_channel_block_chance",
+	"glitch_channel_block_max_count",
+	"glitch_channel_block_max_size",
 	"glitch_channel_block_max_offset",
 };
 
 static const char *const kSettingsBoolKeys[] = {
-	"use_bg_image", 
-	"smooth_text_scrolling", 
-	"vu_meter_enabled", 
-	"vu_horizontal", 
-	"vertical_layout", 
-	"show_album_name", 
-	"show_album_name_own_line", 
-	"show_song_artist_single_line", 
-	"show_goat_placeholder", 
-	"show_plugin_attribution", 
-	"hide_album_art", 
-	"show_progress_bar", 
-	"track_change_animation_enabled", 
-	"autohide_enabled", 
-	"autohide_when_not_playing", 
-	"title_outline_enabled", 
-	"artist_outline_enabled", 
-	"album_outline_enabled", 
-	"show_numeric_progress", 
-	"time_outline_enabled", 
+	"use_bg_image",
+	"smooth_text_scrolling",
+	"vu_meter_enabled",
+	"vu_horizontal",
+	"vertical_layout",
+	"show_album_name",
+	"show_album_name_own_line",
+	"show_song_artist_single_line",
+	"show_goat_placeholder",
+	"show_plugin_attribution",
+	"hide_album_art",
+	"show_progress_bar",
+	"track_change_animation_enabled",
+	"autohide_enabled",
+	"autohide_when_not_playing",
+	"title_outline_enabled",
+	"artist_outline_enabled",
+	"album_outline_enabled",
+	"show_numeric_progress",
+	"time_outline_enabled",
 	"use_album_art_as_bg",
 };
 
@@ -3603,18 +3633,18 @@ static const char *const kSettingsStringKeys[] = {
 };
 
 static const char *const kSettingsDoubleKeys[] = {
-	"vhs_smear_burst_min_s", 
-	"vhs_smear_burst_max_s", 
-	"vhs_smear_min_interval_s", 
-	"vhs_smear_max_interval_s", 
-	"vhs_tracking_jitter_min", 
-	"vhs_tracking_jitter_max", 
-	"vhs_tracking_brighten", 
-	"eightmm_vignette_strength", 
-	"eightmm_warmth", 
-	"eightmm_light_leak_alpha", 
-	"eightmm_weave_px", 
-	"eightmm_flicker", 
+	"vhs_smear_burst_min_s",
+	"vhs_smear_burst_max_s",
+	"vhs_smear_min_interval_s",
+	"vhs_smear_max_interval_s",
+	"vhs_tracking_jitter_min",
+	"vhs_tracking_jitter_max",
+	"vhs_tracking_brighten",
+	"eightmm_vignette_strength",
+	"eightmm_warmth",
+	"eightmm_light_leak_alpha",
+	"eightmm_weave_px",
+	"eightmm_flicker",
 	"bw_vignette_strength",
 };
 
@@ -4262,41 +4292,41 @@ static bool card_style_modified(obs_properties_t *props, obs_property_t *, obs_d
 	bool isGlitch = style == "glitch";
 
 	static const char *const kVhsKeys[] = {
-		"vhs_intensity", 
-		"vhs_chroma_aberration", 
-		"vhs_smear_amount", 
-		"vhs_smear_burst_min_s", 
-		"vhs_smear_burst_max_s", 
-		"vhs_smear_min_interval_s", 
-		"vhs_smear_max_interval_s", 
-		"vhs_scanline_spacing", 
-		"vhs_scanline_intensity", 
-		"vhs_tracking_min_interval_s", 
-		"vhs_tracking_max_interval_s", 
-		"vhs_tracking_line_min_count", 
-		"vhs_tracking_line_max_count", 
-		"vhs_tracking_line_gap", 
-		"vhs_tracking_min_thickness", 
-		"vhs_tracking_max_thickness", 
-		"vhs_tracking_jitter_min", 
-		"vhs_tracking_jitter_max", 
-		"vhs_tracking_brighten", 
-		"vhs_glitch_chance_pct", 
-		"vhs_glitch_max_bands", 
+		"vhs_intensity",
+		"vhs_chroma_aberration",
+		"vhs_smear_amount",
+		"vhs_smear_burst_min_s",
+		"vhs_smear_burst_max_s",
+		"vhs_smear_min_interval_s",
+		"vhs_smear_max_interval_s",
+		"vhs_scanline_spacing",
+		"vhs_scanline_intensity",
+		"vhs_tracking_min_interval_s",
+		"vhs_tracking_max_interval_s",
+		"vhs_tracking_line_min_count",
+		"vhs_tracking_line_max_count",
+		"vhs_tracking_line_gap",
+		"vhs_tracking_min_thickness",
+		"vhs_tracking_max_thickness",
+		"vhs_tracking_jitter_min",
+		"vhs_tracking_jitter_max",
+		"vhs_tracking_brighten",
+		"vhs_glitch_chance_pct",
+		"vhs_glitch_max_bands",
 		"vhs_grain_amount",
 	};
 	static const char *const kEightMmKeys[] = {
-		"eightmm_intensity", 
-		"eightmm_vignette_strength", 
-		"eightmm_warmth", 
-		"eightmm_light_leak_alpha", 
-		"eightmm_light_leak_position", 
-		"eightmm_light_leak_intensity", 
-		"eightmm_weave_px", 
-		"eightmm_flicker", 
-		"eightmm_scratch_intensity", 
-		"eightmm_dust_intensity", 
-		"eightmm_scratch_max_count", 
+		"eightmm_intensity",
+		"eightmm_vignette_strength",
+		"eightmm_warmth",
+		"eightmm_light_leak_alpha",
+		"eightmm_light_leak_position",
+		"eightmm_light_leak_intensity",
+		"eightmm_weave_px",
+		"eightmm_flicker",
+		"eightmm_scratch_intensity",
+		"eightmm_dust_intensity",
+		"eightmm_scratch_max_count",
 		"eightmm_dust_max_count",
 	};
 	static const char *const kDuotoneKeys[] = {
@@ -4310,18 +4340,18 @@ static bool card_style_modified(obs_properties_t *props, obs_property_t *, obs_d
 		"bw_vignette_strength",
 	};
 	static const char *const kGlitchKeys[] = {
-		"glitch_intensity", 
-		"glitch_pixel_sort_chance", 
-		"glitch_pixel_sort_max_rows", 
-		"glitch_pixel_sort_threshold", 
-		"glitch_tear_chance", 
-		"glitch_tear_max_count", 
-		"glitch_tear_max_height", 
-		"glitch_tear_max_offset", 
-		"glitch_tear_duplicate_chance", 
-		"glitch_channel_block_chance", 
-		"glitch_channel_block_max_count", 
-		"glitch_channel_block_max_size", 
+		"glitch_intensity",
+		"glitch_pixel_sort_chance",
+		"glitch_pixel_sort_max_rows",
+		"glitch_pixel_sort_threshold",
+		"glitch_tear_chance",
+		"glitch_tear_max_count",
+		"glitch_tear_max_height",
+		"glitch_tear_max_offset",
+		"glitch_tear_duplicate_chance",
+		"glitch_channel_block_chance",
+		"glitch_channel_block_max_count",
+		"glitch_channel_block_max_size",
 		"glitch_channel_block_max_offset",
 	};
 
