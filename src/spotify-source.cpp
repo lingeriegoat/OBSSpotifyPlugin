@@ -66,6 +66,7 @@ constexpr int MAX_METADATA_STRING_LENGTH = 2048;
 constexpr UINT MAX_ART_DIMENSION = 16384; // sanity cap against a malformed/corrupt image header
 constexpr long long MAX_TEXT_STRIP_PIXELS = 64LL * 1024 * 1024; // 256 MB at 4 bytes/px
 constexpr int64_t BACKWARD_THRESHOLD_TICKS = (int64_t)(12 * 1.0e7); // seconds converted to 100ns ticks
+constexpr int64_t TICKS_PER_SECOND = 10000000;
 constexpr int DEFAULT_SESSION_GRACE_SECONDS = 3;
 constexpr int POLL_INTERVAL_MS = 250; // how often we poll SMTC
 constexpr int DEFAULT_CARD_W = 380;
@@ -93,6 +94,11 @@ constexpr const char *DEFAULT_ALBUM_FONT_STYLE = "Regular";
 constexpr int DEFAULT_TITLE_LINE_SPACING = 10;
 constexpr int DEFAULT_ARTIST_LINE_SPACING = 8;
 constexpr int DEFAULT_ALBUM_LINE_SPACING = 8;
+constexpr int DEFAULT_TIME_FONT_SIZE = 16;
+constexpr int DEFAULT_TIME_FONT_FLAGS = 0;
+constexpr const char *DEFAULT_TIME_FONT_FACE = "Segoe UI";
+constexpr const char *DEFAULT_TIME_FONT_STYLE = "Regular";
+constexpr int DEFAULT_TIME_LINE_SPACING = 8;
 constexpr int DEFAULT_COLOR_WHITE = 0xFFFFFFFF;
 constexpr int DEFAULT_COLOR_BLACK = 0xFF000000;
 constexpr int DEFAULT_COLOR_DARK_GREY = 0xFF5A5A5A;
@@ -193,7 +199,8 @@ constexpr int VU_GAP_BEFORE_TEXT = 10;
 
 constexpr int DEFAULT_PROGRESS_BAR_HEIGHT = 6;
 constexpr int DEFAULT_PROGRESS_BAR_GAP = 6; // gap between artist text and the bar
-constexpr int PROGRESS_UPDATE_MS = 1000;    // how often the bar redraws
+constexpr int PROGRESS_UPDATE_MS = 1000; // how often the bar redraws
+constexpr int NUMERIC_PROGRESS_UPDATE_MS = 250; 
 
 constexpr int TRACK_CHANGE_TRANSITION_MS = 300;
 
@@ -929,6 +936,16 @@ struct GlitchChannelBlock {
 	X(int, album_line_spacing, DEFAULT_ALBUM_LINE_SPACING) \
 	X(int, progress_bar_gap, DEFAULT_PROGRESS_BAR_GAP) \
 	X(int, progress_bar_height, DEFAULT_PROGRESS_BAR_HEIGHT) \
+	X(bool, show_numeric_progress, false) \
+	X(long long, time_color, DEFAULT_COLOR_WHITE) \
+	X(std::string, time_font_face, DEFAULT_TIME_FONT_FACE) \
+	X(std::string, time_font_style, DEFAULT_TIME_FONT_STYLE) \
+	X(int, time_font_size, DEFAULT_TIME_FONT_SIZE) \
+	X(int, time_font_flags, DEFAULT_TIME_FONT_FLAGS) \
+	X(bool, time_outline_enabled, false) \
+	X(int, time_outline_size, DEFAULT_TEXT_OUTLINE_SIZE_PX) \
+	X(long long, time_outline_color, DEFAULT_COLOR_BLACK) \
+	X(int, time_line_spacing, DEFAULT_TIME_LINE_SPACING) \
 	X(int, scroll_speed_ms, DEFAULT_SCROLL_SPEED_MS) \
 	X(bool, smooth_text_scrolling, false) \
 	X(bool, browser_media_source_enabled, DEFAULT_ENABLE_BROWSER_MEDIA_SOURCES) \
@@ -1175,6 +1192,7 @@ struct spotify_source {
 	CachedFont title_font_cache;
 	CachedFont artist_font_cache;
 	CachedFont album_font_cache;
+	CachedFont time_font_cache;
 
 	bool transition_active = false;
 	std::vector<uint8_t> transition_from_pixels;
@@ -1242,31 +1260,63 @@ static void DrawVuMeter(Graphics &g, spotify_source *ctx, const AppearanceSettin
 	}
 }
 
+static int64_t GetDisplayedPositionTicks(spotify_source *ctx)
+{
+	if (ctx->song_duration_ticks <= 0)
+		return 0;
+
+	int64_t elapsedTicks = ctx->playback_position_ticks;
+	if (ctx->is_playing) {
+		double elapsedSeconds = std::chrono::duration_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now() - ctx->position_sample_time).count();
+		elapsedTicks += (int64_t)(elapsedSeconds * 1.0e7); // 1 tick = 100ns
+	}
+
+	if (elapsedTicks < ctx->max_displayed_position_ticks) {
+		if (ctx->max_displayed_position_ticks - elapsedTicks >= BACKWARD_THRESHOLD_TICKS) {
+			ctx->max_displayed_position_ticks = elapsedTicks;
+		} else {
+			elapsedTicks = ctx->max_displayed_position_ticks;
+		}
+	} else {
+		ctx->max_displayed_position_ticks = elapsedTicks;
+	}
+
+	return elapsedTicks;
+}
+
+static std::wstring FormatClock(int64_t ticks, bool withHours)
+{
+	const int64_t totalSeconds = std::max<int64_t>(0, ticks / TICKS_PER_SECOND);
+	auto pad2 = [](int64_t v) {
+		return (v < 10 ? L"0" : L"") + std::to_wstring(v);
+	};
+	if (withHours)
+		return std::to_wstring(totalSeconds / 3600) + L":" + pad2(totalSeconds / 60 % 60) + L":" + pad2(totalSeconds % 60);
+	return std::to_wstring(totalSeconds / 60) + L":" + pad2(totalSeconds % 60);
+}
+
+static std::wstring FormatNumericProgress(int64_t positionTicks, int64_t durationTicks)
+{
+	const bool withHours = durationTicks >= 3600 * TICKS_PER_SECOND;
+	return FormatClock(positionTicks, withHours) + L" / " + FormatClock(durationTicks, withHours);
+}
+
+static float MeasureTextWidth(Graphics &g, const std::wstring &text, Font &font)
+{
+	std::unique_ptr<StringFormat> sf(StringFormat::GenericTypographic()->Clone());
+	RectF measured;
+	g.MeasureString(text.c_str(), -1, &font, PointF(0, 0), sf.get(), &measured);
+	return measured.Width;
+}
+
 static void DrawProgressBar(Graphics &g, spotify_source *ctx, const AppearanceSettings &s, const Rect &barRect)
 {
 	if (!s.show_progress_bar || barRect.Width <= 0 || barRect.Height <= 0)
 		return;
 
 	double frac = 0.0;
-	if (ctx->song_duration_ticks > 0) {
-		int64_t elapsedTicks = ctx->playback_position_ticks;
-		if (ctx->is_playing) {
-			double elapsedSeconds = std::chrono::duration_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now() - ctx->position_sample_time).count();
-			elapsedTicks += (int64_t)(elapsedSeconds * 1.0e7); // 1 tick = 100ns
-		}
-
-		if (elapsedTicks < ctx->max_displayed_position_ticks) {
-			if (ctx->max_displayed_position_ticks - elapsedTicks >= BACKWARD_THRESHOLD_TICKS) {
-				ctx->max_displayed_position_ticks = elapsedTicks;
-			} else {
-				elapsedTicks = ctx->max_displayed_position_ticks;
-			}
-		} else {
-			ctx->max_displayed_position_ticks = elapsedTicks;
-		}
-
-		frac = std::clamp((double)elapsedTicks / (double)ctx->song_duration_ticks, 0.0, 1.0);
-	}
+	if (ctx->song_duration_ticks > 0)
+		frac = std::clamp((double)GetDisplayedPositionTicks(ctx) / (double)ctx->song_duration_ticks, 0.0, 1.0);
 
 	Color bgColor = ObsColorToGdip(s.progress_bg_color);
 	SolidBrush bgBrush(bgColor);
@@ -2364,21 +2414,26 @@ static void compose_bitmap_impl(spotify_source *ctx, const std::string &title, c
 	int titleSize = s.title_font_size > 0 ? s.title_font_size : DEFAULT_TITLE_FONT_SIZE;
 	int artistSize = s.artist_font_size > 0 ? s.artist_font_size : DEFAULT_ARTIST_FONT_SIZE;
 	int albumSize = s.album_font_size > 0 ? s.album_font_size : DEFAULT_ALBUM_FONT_SIZE;
+	int timeSize = s.time_font_size > 0 ? s.time_font_size : DEFAULT_TIME_FONT_SIZE;
 
 	Font &titleFont = *EnsureFont(ctx->title_font_cache, s.title_font_face, s.title_font_style, titleSize, s.title_font_flags);
 	Font &artistFont = *EnsureFont(ctx->artist_font_cache, s.artist_font_face, s.artist_font_style, artistSize, s.artist_font_flags);
 	Font &albumFont = *EnsureFont(ctx->album_font_cache, s.album_font_face, s.album_font_style, albumSize, s.album_font_flags);
+	Font &timeFont = *EnsureFont(ctx->time_font_cache, s.time_font_face, s.time_font_style, timeSize, s.time_font_flags);
 
 	Color titleColor = ObsColorToGdip(s.title_color);
 	Color artistColor = ObsColorToGdip(s.artist_color);
 	Color albumColor = ObsColorToGdip(s.album_color);
+	Color timeColor = ObsColorToGdip(s.time_color);
 	SolidBrush titleBrush(titleColor);
 	SolidBrush artistBrush(artistColor);
 	SolidBrush albumBrush(albumColor);
+	SolidBrush timeBrush(timeColor);
 
 	Color titleOutlineColor = ObsColorToGdip(s.title_outline_color);
 	Color artistOutlineColor = ObsColorToGdip(s.artist_outline_color);
 	Color albumOutlineColor = ObsColorToGdip(s.album_outline_color);
+	Color timeOutlineColor = ObsColorToGdip(s.time_outline_color);
 
 	bool useAttribution = !ctx->have_track && s.show_plugin_attribution;
 	bool albumOwnLineActive = s.show_album_name && s.show_album_name_own_line;
@@ -2387,15 +2442,28 @@ static void compose_bitmap_impl(spotify_source *ctx, const std::string &title, c
 	int titleLineH = titleSize + s.title_line_spacing;
 	int artistLineH = s.show_song_artist_single_line ? 0 : (artistSize + s.artist_line_spacing);
 	int albumLineH = hasAlbum ? (albumSize + s.album_line_spacing) : 0;
-	int progressH = s.show_progress_bar ? (s.progress_bar_gap + s.progress_bar_height) : 0;
+	bool timeBesideBar = s.show_numeric_progress && s.show_progress_bar && !s.vertical_layout;
+	int timeLineH = !s.show_numeric_progress ? 0 : timeBesideBar ? (int)std::ceil(timeFont.GetHeight(&g)) : (timeSize + s.time_line_spacing);
+	int barH = s.show_progress_bar ? s.progress_bar_height : 0;
+	int progressContentH = s.vertical_layout ? (timeLineH + barH) : std::max(timeLineH, barH);
+	int progressH = (s.show_progress_bar || s.show_numeric_progress) ? (s.progress_bar_gap + progressContentH) : 0;
 	int blockH = titleLineH + artistLineH + albumLineH + progressH;
 
 	int artSize = 0;
 	Rect artRect;
-	RectF titleRect, artistRect, albumRect;
+	RectF titleRect, artistRect, albumRect, timeRect;
 	bool centerText = false;
 	Rect vuBlockRect(0, 0, 0, 0);
 	Rect progressBarRect(0, 0, 0, 0);
+
+	std::wstring timeText;
+	int timeTextW = 0;
+	if (s.show_numeric_progress) {
+		const int64_t durationTicks = ctx->song_duration_ticks;
+		const int64_t positionTicks = std::min(GetDisplayedPositionTicks(ctx), durationTicks);
+		timeText = FormatNumericProgress(positionTicks, durationTicks);
+		timeTextW = (int)std::ceil(MeasureTextWidth(g, FormatNumericProgress(durationTicks, durationTicks), timeFont));
+	}
 
 	bool showArt = !s.hide_album_art;
 
@@ -2472,8 +2540,14 @@ static void compose_bitmap_impl(spotify_source *ctx, const std::string &title, c
 		int albumW = std::max(MIN_TEXT_W, cardW - albumMargin * 2);
 		albumRect = RectF((REAL)albumMargin, (REAL)albumY0, (REAL)albumW, (REAL)albumLineH);
 
+		int progressTop = textTop + titleLineH + artistLineH + albumLineH + s.progress_bar_gap;
+		if (s.show_numeric_progress) {
+			int timeMargin = marginForRow(progressTop, progressTop + timeLineH);
+			timeRect = RectF((REAL)timeMargin, (REAL)progressTop, (REAL)std::max(MIN_TEXT_W, cardW - timeMargin * 2), (REAL)timeLineH);
+		}
+
 		if (s.show_progress_bar) {
-			int progressY = textTop + titleLineH + artistLineH + albumLineH + s.progress_bar_gap;
+			int progressY = progressTop + timeLineH;
 			int progressMargin = marginForRow(progressY, progressY + s.progress_bar_height);
 			int progressAvailW = std::max(MIN_TEXT_W, cardW - progressMargin * 2);
 			int progressW = std::max(MIN_TEXT_W, (int)std::lround(progressAvailW * 0.85));
@@ -2555,11 +2629,19 @@ static void compose_bitmap_impl(spotify_source *ctx, const std::string &title, c
 		int albumW = rowWidth(albumY0, albumY0 + albumLineH);
 		albumRect = RectF((REAL)textX, (REAL)albumY0, (REAL)albumW, (REAL)albumLineH);
 
-		if (s.show_progress_bar) {
+		if (s.show_progress_bar || s.show_numeric_progress) {
 			int progressY = topY + titleLineH + artistLineH + albumLineH + s.progress_bar_gap;
-			int progressAvailW = rowWidth(progressY, progressY + s.progress_bar_height);
+			int progressAvailW = rowWidth(progressY, progressY + progressContentH);
 			int progressW = std::max(MIN_TEXT_W, (int)std::lround(progressAvailW * 0.85));
-			progressBarRect = Rect(textX, progressY, progressW, s.progress_bar_height);
+			int timeX = textX;
+			if (timeBesideBar) {
+				progressW = std::max(MIN_TEXT_W, std::min(progressW, progressAvailW - timeTextW - s.time_line_spacing));
+				timeX = textX + progressW + s.time_line_spacing;
+			}
+			if (s.show_progress_bar)
+				progressBarRect = Rect(textX, progressY + (progressContentH - barH) / 2, progressW, barH);
+			if (s.show_numeric_progress)
+				timeRect = RectF((REAL)timeX, (REAL)(progressY + (progressContentH - timeLineH) / 2), (REAL)std::max(1, textX + progressAvailW - timeX), (REAL)timeLineH);
 		}
 
 		centerText = false;
@@ -2659,6 +2741,12 @@ static void compose_bitmap_impl(spotify_source *ctx, const std::string &title, c
 	DrawScrollableLine(g, wartist, artistFont, artistBrush, artistRect, ctx->artist_scroll_px, centerText, s.artist_outline_enabled, (float)s.artist_outline_size, artistOutlineColor, &artistScroll, &artistAvgChar, &artistMaxOffset, &ctx->artist_measure_cache);
 	if (hasAlbum) {
 		DrawScrollableLine(g, walbum, albumFont, albumBrush, albumRect, ctx->album_scroll_px, centerText, s.album_outline_enabled, (float)s.album_outline_size, albumOutlineColor, &albumScroll, &albumAvgChar, &albumMaxOffset, &ctx->album_measure_cache);
+	}
+	if (s.show_numeric_progress) {
+		bool timeScroll = false;
+		double timeAvgChar = 0.0;
+		double timeMaxOffset = 0.0;
+		DrawScrollableLine(g, timeText, timeFont, timeBrush, timeRect, 0.0, centerText, s.time_outline_enabled, (float)s.time_outline_size, timeOutlineColor, &timeScroll, &timeAvgChar, &timeMaxOffset);
 	}
 	ctx->title_needs_scroll = titleScroll;
 	ctx->artist_needs_scroll = artistScroll;
@@ -3120,7 +3208,7 @@ static void poll_loop(spotify_source *ctx)
 							}
 						}
 
-						if (s.show_progress_bar && ctx->have_track && now - ctx->last_progress_tick >= std::chrono::milliseconds(PROGRESS_UPDATE_MS)) {
+						if ((s.show_progress_bar || s.show_numeric_progress) && ctx->have_track && now - ctx->last_progress_tick >= std::chrono::milliseconds(s.show_numeric_progress ? NUMERIC_PROGRESS_UPDATE_MS : PROGRESS_UPDATE_MS)) {
 							ctx->last_progress_tick = now;
 							needCompose = true;
 						}
@@ -3407,8 +3495,8 @@ static const char *spotify_source_get_name(void *)
 // ---------------------------------------------------------------------
 
 static const char *const kSettingsIntKeys[] = {
-	"title_color", 
-	"artist_color", 
+	"title_color",
+	"artist_color",
 	"album_color", 
 	"bg_color", 
 	"bg_opacity", 
@@ -3438,6 +3526,10 @@ static const char *const kSettingsIntKeys[] = {
 	"artist_outline_color", 
 	"album_outline_size", 
 	"album_outline_color", 
+	"time_color", 
+	"time_outline_size", 
+	"time_outline_color", 
+	"time_line_spacing", 
 	"album_art_bg_blur", 
 	"vhs_intensity", 
 	"vhs_chroma_aberration", 
@@ -3482,7 +3574,7 @@ static const char *const kSettingsIntKeys[] = {
 
 static const char *const kSettingsBoolKeys[] = {
 	"use_bg_image", 
-	"smooth_text_scrolling",
+	"smooth_text_scrolling", 
 	"vu_meter_enabled", 
 	"vu_horizontal", 
 	"vertical_layout", 
@@ -3499,6 +3591,8 @@ static const char *const kSettingsBoolKeys[] = {
 	"title_outline_enabled", 
 	"artist_outline_enabled", 
 	"album_outline_enabled", 
+	"show_numeric_progress", 
+	"time_outline_enabled", 
 	"use_album_art_as_bg",
 };
 
@@ -3528,6 +3622,7 @@ static const char *const kSettingsObjKeys[] = {
 	"title_font",
 	"artist_font",
 	"album_font",
+	"time_font",
 };
 
 static void export_known_settings(obs_data_t *settings, obs_data_t *out)
@@ -3641,6 +3736,13 @@ static void apply_settings(spotify_source *ctx, obs_data_t *settings)
 	ctx->album_outline_size = (int)obs_data_get_int(settings, "album_outline_size");
 	ctx->album_outline_size = std::clamp(ctx->album_outline_size, 1, 50);
 	ctx->album_outline_color = obs_data_get_int(settings, "album_outline_color");
+
+	ctx->time_color = obs_data_get_int(settings, "time_color");
+	ctx->time_outline_enabled = obs_data_get_bool(settings, "time_outline_enabled");
+	ctx->time_outline_size = (int)obs_data_get_int(settings, "time_outline_size");
+	ctx->time_outline_size = std::clamp(ctx->time_outline_size, 1, 50);
+	ctx->time_outline_color = obs_data_get_int(settings, "time_outline_color");
+	ctx->time_line_spacing = (int)obs_data_get_int(settings, "time_line_spacing");
 
 	const char *card_style = obs_data_get_string(settings, "card_style");
 	ctx->card_style = card_style ? card_style : "none";
@@ -3788,6 +3890,7 @@ static void apply_settings(spotify_source *ctx, obs_data_t *settings)
 	ctx->hide_album_art = obs_data_get_bool(settings, "hide_album_art");
 
 	ctx->show_progress_bar = obs_data_get_bool(settings, "show_progress_bar");
+	ctx->show_numeric_progress = obs_data_get_bool(settings, "show_numeric_progress");
 	ctx->progress_fill_color = obs_data_get_int(settings, "progress_fill_color");
 	ctx->progress_bg_color = obs_data_get_int(settings, "progress_bg_color");
 
@@ -3841,6 +3944,20 @@ static void apply_settings(spotify_source *ctx, obs_data_t *settings)
 		ctx->album_font_size = DEFAULT_ALBUM_FONT_SIZE;
 	}
 
+	obs_data_t *time_font_obj = obs_data_get_obj(settings, "time_font");
+	if (time_font_obj) {
+		const char *face = obs_data_get_string(time_font_obj, "face");
+		const char *style = obs_data_get_string(time_font_obj, "style");
+		ctx->time_font_face = (face && face[0]) ? face : "Segoe UI";
+		ctx->time_font_style = style ? style : "Regular";
+		ctx->time_font_size = (int)obs_data_get_int(time_font_obj, "size");
+		ctx->time_font_flags = (int)obs_data_get_int(time_font_obj, "flags");
+		obs_data_release(time_font_obj);
+	}
+	if (ctx->time_font_size <= 0) {
+		ctx->time_font_size = DEFAULT_TIME_FONT_SIZE;
+	}
+
 	ctx->settings_dirty = true;
 }
 
@@ -3874,6 +3991,12 @@ static void spotify_source_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, "album_outline_enabled", false);
 	obs_data_set_default_int(settings, "album_outline_size", DEFAULT_TEXT_OUTLINE_SIZE_PX);
 	obs_data_set_default_int(settings, "album_outline_color", DEFAULT_COLOR_BLACK);
+
+	obs_data_set_default_int(settings, "time_color", DEFAULT_COLOR_WHITE);
+	obs_data_set_default_bool(settings, "time_outline_enabled", false);
+	obs_data_set_default_int(settings, "time_outline_size", DEFAULT_TEXT_OUTLINE_SIZE_PX);
+	obs_data_set_default_int(settings, "time_outline_color", DEFAULT_COLOR_BLACK);
+	obs_data_set_default_int(settings, "time_line_spacing", DEFAULT_TIME_LINE_SPACING);
 
 	obs_data_set_default_string(settings, "card_style", "none");
 	obs_data_set_default_int(settings, "vhs_intensity", DEFAULT_VHS_INTENSITY);
@@ -3974,6 +4097,7 @@ static void spotify_source_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, "show_song_artist_single_line", false);
 
 	obs_data_set_default_bool(settings, "show_progress_bar", true);
+	obs_data_set_default_bool(settings, "show_numeric_progress", false);
 	obs_data_set_default_int(settings, "progress_fill_color", DEFAULT_COLOR_WHITE);
 	obs_data_set_default_int(settings, "progress_bg_color", DEFAULT_COLOR_DARK_GREY);
 
@@ -4006,6 +4130,13 @@ static void spotify_source_defaults(obs_data_t *settings)
 	obs_data_set_default_int(album_font_obj, "size", DEFAULT_ALBUM_FONT_SIZE);
 	obs_data_set_default_obj(settings, "album_font", album_font_obj);
 	obs_data_release(album_font_obj);
+
+	obs_data_t *time_font_obj = obs_data_create();
+	obs_data_set_default_string(time_font_obj, "face", "Segoe UI");
+	obs_data_set_default_string(time_font_obj, "style", "Regular");
+	obs_data_set_default_int(time_font_obj, "size", DEFAULT_TIME_FONT_SIZE);
+	obs_data_set_default_obj(settings, "time_font", time_font_obj);
+	obs_data_release(time_font_obj);
 }
 
 static bool autohide_enabled_modified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
@@ -4033,6 +4164,14 @@ static bool title_outline_enabled_modified(obs_properties_t *props, obs_property
 	bool enabled = obs_data_get_bool(settings, "title_outline_enabled");
 	obs_property_set_enabled(obs_properties_get(props, "title_outline_size"), enabled);
 	obs_property_set_enabled(obs_properties_get(props, "title_outline_color"), enabled);
+	return true;
+}
+
+static bool time_outline_enabled_modified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
+{
+	bool enabled = obs_data_get_bool(settings, "time_outline_enabled");
+	obs_property_set_enabled(obs_properties_get(props, "time_outline_size"), enabled);
+	obs_property_set_enabled(obs_properties_get(props, "time_outline_color"), enabled);
 	return true;
 }
 
@@ -4123,7 +4262,7 @@ static bool card_style_modified(obs_properties_t *props, obs_property_t *, obs_d
 	bool isGlitch = style == "glitch";
 
 	static const char *const kVhsKeys[] = {
-		"vhs_intensity",
+		"vhs_intensity", 
 		"vhs_chroma_aberration", 
 		"vhs_smear_amount", 
 		"vhs_smear_burst_min_s", 
@@ -4205,6 +4344,7 @@ static void spotify_source_properties_impl(obs_properties_t *props, void *data)
 	obs_properties_add_bool(props, "vertical_layout", obs_module_text("VerticalLayout"));
 	obs_properties_add_bool(props, "hide_album_art", obs_module_text("HideAlbumArt"));
 	obs_properties_add_bool(props, "show_progress_bar", obs_module_text("ShowProgressBar"));
+	obs_properties_add_bool(props, "show_numeric_progress", obs_module_text("ShowNumericProgress"));
 	obs_property_t *single_line_prop = obs_properties_add_bool(props, "show_song_artist_single_line", obs_module_text("ShowSongArtistSingleLine"));
 	obs_property_set_modified_callback(single_line_prop, show_song_artist_single_line_modified);
 	obs_property_t *show_album_name_prop = obs_properties_add_bool(props, "show_album_name", obs_module_text("ShowAlbumName"));
@@ -4221,9 +4361,11 @@ static void spotify_source_properties_impl(obs_properties_t *props, void *data)
 	obs_properties_add_font(props, "title_font", obs_module_text("TitleFont"));
 	obs_properties_add_font(props, "artist_font", obs_module_text("ArtistFont"));
 	obs_properties_add_font(props, "album_font", obs_module_text("AlbumFont"));
+	obs_properties_add_font(props, "time_font", obs_module_text("TimeFont"));
 	obs_properties_add_color_alpha(props, "title_color", obs_module_text("TitleColor"));
 	obs_properties_add_color_alpha(props, "artist_color", obs_module_text("ArtistColor"));
 	obs_properties_add_color_alpha(props, "album_color", obs_module_text("AlbumColor"));
+	obs_properties_add_color_alpha(props, "time_color", obs_module_text("TimeColor"));
 
 	obs_property_t *title_outline_enabled_prop = obs_properties_add_bool(props, "title_outline_enabled", obs_module_text("TitleOutlineEnabled"));
 	obs_properties_add_int(props, "title_outline_size", obs_module_text("TitleOutlineSize"), 1, 50, 1);
@@ -4240,10 +4382,16 @@ static void spotify_source_properties_impl(obs_properties_t *props, void *data)
 	obs_properties_add_color_alpha(props, "album_outline_color", obs_module_text("AlbumOutlineColor"));
 	obs_property_set_modified_callback(album_outline_enabled_prop, album_outline_enabled_modified);
 
+	obs_property_t *time_outline_enabled_prop = obs_properties_add_bool(props, "time_outline_enabled", obs_module_text("TimeOutlineEnabled"));
+	obs_properties_add_int(props, "time_outline_size", obs_module_text("TimeOutlineSize"), 1, 50, 1);
+	obs_properties_add_color_alpha(props, "time_outline_color", obs_module_text("TimeOutlineColor"));
+	obs_property_set_modified_callback(time_outline_enabled_prop, time_outline_enabled_modified);
+
 	obs_properties_add_int(props, "text_offset_y", obs_module_text("TextVerticalOffset"), -1000, 1000, 1);
 	obs_properties_add_int(props, "title_line_spacing", obs_module_text("TitleLineSpacing"), -200, 200, 1);
 	obs_properties_add_int(props, "artist_line_spacing", obs_module_text("ArtistLineSpacing"), -200, 200, 1);
 	obs_properties_add_int(props, "album_line_spacing", obs_module_text("AlbumLineSpacing"), -200, 200, 1);
+	obs_properties_add_int(props, "time_line_spacing", obs_module_text("TimeLineSpacing"), -200, 200, 1);
 
 	obs_property_t *use_album_art_as_bg_prop = obs_properties_add_bool(props, "use_album_art_as_bg", obs_module_text("UseAlbumArtAsBackground"));
 	obs_properties_add_int(props, "album_art_bg_blur", obs_module_text("AlbumArtBackgroundBlur"), 0, 100, 1);
