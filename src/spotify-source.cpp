@@ -63,7 +63,7 @@ using namespace Gdiplus;
 namespace {
 
 constexpr int MAX_METADATA_STRING_LENGTH = 2048;
-constexpr UINT MAX_ART_DIMENSION = 16384; // sanity cap against a malformed/corrupt image header    
+constexpr UINT MAX_ART_DIMENSION = 16384; // sanity cap against a malformed/corrupt image header
 constexpr long long MAX_TEXT_STRIP_PIXELS = 64LL * 1024 * 1024; // 256 MB at 4 bytes/px
 constexpr int64_t BACKWARD_THRESHOLD_TICKS = (int64_t)(12 * 1.0e7); // seconds converted to 100ns ticks
 constexpr int DEFAULT_SESSION_GRACE_SECONDS = 3;
@@ -661,7 +661,7 @@ struct ScrollMeasureCache {
 	std::unique_ptr<Bitmap> strip;
 	TextStripKey stripKey;
 	int stripPad = 0;
-	bool stripUnavailable = false; 
+	bool stripUnavailable = false;
 };
 
 static bool EnsureTextStrip(ScrollMeasureCache &c, const std::wstring &text, Font &font, Brush &brush, const RectF &measured, float layoutH, bool outlineEnabled, float outlineW, const Color &outlineColor)
@@ -930,6 +930,7 @@ struct GlitchChannelBlock {
 	X(int, progress_bar_gap, DEFAULT_PROGRESS_BAR_GAP) \
 	X(int, progress_bar_height, DEFAULT_PROGRESS_BAR_HEIGHT) \
 	X(int, scroll_speed_ms, DEFAULT_SCROLL_SPEED_MS) \
+	X(bool, smooth_text_scrolling, false) \
 	X(bool, browser_media_source_enabled, DEFAULT_ENABLE_BROWSER_MEDIA_SOURCES) \
 	X(bool, vu_meter_enabled, true) \
 	X(long long, vu_color, DEFAULT_VU_COLOR) \
@@ -3015,7 +3016,10 @@ static void poll_loop(spotify_source *ctx)
 						bool needCompose = autohideChanged;
 
 						if (ctx->title_needs_scroll || ctx->artist_needs_scroll || ctx->album_needs_scroll) {
-							if (now - ctx->last_scroll_tick >= std::chrono::milliseconds(s.scroll_speed_ms)) {
+							const auto scrollInterval = std::chrono::milliseconds(s.smooth_text_scrolling ? DEFAULT_ANIMATION_UPDATE_MS : s.scroll_speed_ms);
+							const auto scrollElapsed = now - ctx->last_scroll_tick;
+							if (scrollElapsed >= scrollInterval) {
+								const double scrollStep = s.smooth_text_scrolling ? std::chrono::duration<double, std::milli>(scrollElapsed).count() / s.scroll_speed_ms : 1.0;
 								ctx->last_scroll_tick = now;
 
 								if (ctx->title_needs_scroll) {
@@ -3033,7 +3037,7 @@ static void poll_loop(spotify_source *ctx)
 											}
 										}
 									} else {
-										ctx->title_scroll_px += ctx->title_avg_char_px;
+										ctx->title_scroll_px += ctx->title_avg_char_px * scrollStep;
 										if (ctx->title_scroll_px >= ctx->title_scroll_max_px) {
 											ctx->title_scroll_px = ctx->title_scroll_max_px;
 											ctx->title_scroll_paused_at_end = true;
@@ -3058,7 +3062,7 @@ static void poll_loop(spotify_source *ctx)
 											}
 										}
 									} else {
-										ctx->artist_scroll_px += ctx->artist_avg_char_px;
+										ctx->artist_scroll_px += ctx->artist_avg_char_px * scrollStep;
 										if (ctx->artist_scroll_px >= ctx->artist_scroll_max_px) {
 											ctx->artist_scroll_px = ctx->artist_scroll_max_px;
 											ctx->artist_scroll_paused_at_end = true;
@@ -3083,7 +3087,7 @@ static void poll_loop(spotify_source *ctx)
 											}
 										}
 									} else {
-										ctx->album_scroll_px += ctx->album_avg_char_px;
+										ctx->album_scroll_px += ctx->album_avg_char_px * scrollStep;
 										if (ctx->album_scroll_px >= ctx->album_scroll_max_px) {
 											ctx->album_scroll_px = ctx->album_scroll_max_px;
 											ctx->album_scroll_paused_at_end = true;
@@ -3478,6 +3482,7 @@ static const char *const kSettingsIntKeys[] = {
 
 static const char *const kSettingsBoolKeys[] = {
 	"use_bg_image", 
+	"smooth_text_scrolling",
 	"vu_meter_enabled", 
 	"vu_horizontal", 
 	"vertical_layout", 
@@ -3751,6 +3756,8 @@ static void apply_settings(spotify_source *ctx, obs_data_t *settings)
 	ctx->scroll_speed_ms = (int)obs_data_get_int(settings, "scroll_speed_ms");
 	ctx->scroll_speed_ms = std::clamp(ctx->scroll_speed_ms, 20, 5000);
 
+	ctx->smooth_text_scrolling = obs_data_get_bool(settings, "smooth_text_scrolling");
+
 	ctx->browser_media_source_enabled = obs_data_get_bool(settings, "enable_browser_media");
 
 	ctx->vu_meter_enabled = obs_data_get_bool(settings, "vu_meter_enabled");
@@ -3946,6 +3953,7 @@ static void spotify_source_defaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, "progress_bar_height", DEFAULT_PROGRESS_BAR_HEIGHT);
 
 	obs_data_set_default_int(settings, "scroll_speed_ms", DEFAULT_SCROLL_SPEED_MS);
+	obs_data_set_default_bool(settings, "smooth_text_scrolling", false);
 
 	obs_data_set_default_bool(settings, "vu_meter_enabled", true);
 	obs_data_set_default_int(settings, "vu_color", DEFAULT_COLOR_GREEN);
@@ -4249,6 +4257,7 @@ static void spotify_source_properties_impl(obs_properties_t *props, void *data)
 	obs_properties_add_int(props, "album_art_corner_radius", obs_module_text("AlbumArtCornerRadius"), DEFAULT_MIN_CORNER_RADIUS, DEFAULT_MAX_CORNER_RADIUS, 1);
 
 	obs_properties_add_int(props, "scroll_speed_ms", obs_module_text("ScrollSpeed"), 50, 5000, 10);
+	obs_properties_add_bool(props, "smooth_text_scrolling", obs_module_text("SmoothTextScrolling"));
 	obs_properties_add_color_alpha(props, "progress_fill_color", obs_module_text("ProgressFillColor"));
 	obs_properties_add_color_alpha(props, "progress_bg_color", obs_module_text("ProgressBackgroundColor"));
 	obs_properties_add_int(props, "progress_bar_height", obs_module_text("ProgressBarHeight"), 2, 1000, 1);
