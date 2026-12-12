@@ -1,17 +1,17 @@
 /*
 OBS Now Playing Plugin
 Copyright (C) 2026 lingeriegoat https://github.com/lingeriegoat
-
+ 
 This program is free software; you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
 the Free Software Foundation; either version 2 of the License, or
 (at your option) any later version.
-
+ 
 This program is distributed in the hope that it will be useful,
 but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
-
+ 
 You should have received a copy of the GNU General Public License along
 with this program. If not, see <https://www.gnu.org/licenses/>
 */
@@ -3135,9 +3135,10 @@ static void poll_loop(spotify_source *ctx)
 
 						if (ctx->title_needs_scroll || ctx->artist_needs_scroll || ctx->album_needs_scroll) {
 							const auto scrollInterval = std::chrono::milliseconds(s.smooth_text_scrolling ? DEFAULT_ANIMATION_UPDATE_MS : s.scroll_speed_ms);
-							const auto scrollElapsed = now - ctx->last_scroll_tick;
-							if (scrollElapsed >= scrollInterval) {
-								const double scrollStep = s.smooth_text_scrolling ? std::chrono::duration<double, std::milli>(scrollElapsed).count() / s.scroll_speed_ms : 1.0;
+							if (now - ctx->last_scroll_tick >= scrollInterval) {
+								auto scrollAdvance = [&](double avgCharPx) {
+									return s.smooth_text_scrolling ? std::max(1.0, std::round(avgCharPx * DEFAULT_ANIMATION_UPDATE_MS / s.scroll_speed_ms)) : avgCharPx;
+								};
 								ctx->last_scroll_tick = now;
 
 								if (ctx->title_needs_scroll) {
@@ -3155,7 +3156,7 @@ static void poll_loop(spotify_source *ctx)
 											}
 										}
 									} else {
-										ctx->title_scroll_px += ctx->title_avg_char_px * scrollStep;
+										ctx->title_scroll_px += scrollAdvance(ctx->title_avg_char_px);
 										if (ctx->title_scroll_px >= ctx->title_scroll_max_px) {
 											ctx->title_scroll_px = ctx->title_scroll_max_px;
 											ctx->title_scroll_paused_at_end = true;
@@ -3180,7 +3181,7 @@ static void poll_loop(spotify_source *ctx)
 											}
 										}
 									} else {
-										ctx->artist_scroll_px += ctx->artist_avg_char_px * scrollStep;
+										ctx->artist_scroll_px += scrollAdvance(ctx->artist_avg_char_px);
 										if (ctx->artist_scroll_px >= ctx->artist_scroll_max_px) {
 											ctx->artist_scroll_px = ctx->artist_scroll_max_px;
 											ctx->artist_scroll_paused_at_end = true;
@@ -3205,7 +3206,7 @@ static void poll_loop(spotify_source *ctx)
 											}
 										}
 									} else {
-										ctx->album_scroll_px += ctx->album_avg_char_px * scrollStep;
+										ctx->album_scroll_px += scrollAdvance(ctx->album_avg_char_px);
 										if (ctx->album_scroll_px >= ctx->album_scroll_max_px) {
 											ctx->album_scroll_px = ctx->album_scroll_max_px;
 											ctx->album_scroll_paused_at_end = true;
