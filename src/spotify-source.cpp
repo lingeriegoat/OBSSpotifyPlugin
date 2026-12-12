@@ -1,17 +1,17 @@
 /*
 OBS Now Playing Plugin
 Copyright (C) 2026 lingeriegoat https://github.com/lingeriegoat
- 
+
 This program is free software; you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
 the Free Software Foundation; either version 2 of the License, or
 (at your option) any later version.
- 
+
 This program is distributed in the hope that it will be useful,
 but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
- 
+
 You should have received a copy of the GNU General Public License along
 with this program. If not, see <https://www.gnu.org/licenses/>
 */
@@ -200,7 +200,7 @@ constexpr int VU_GAP_BEFORE_TEXT = 10;
 constexpr int DEFAULT_PROGRESS_BAR_HEIGHT = 6;
 constexpr int DEFAULT_PROGRESS_BAR_GAP = 6; // gap between artist text and the bar
 constexpr int PROGRESS_UPDATE_MS = 1000; // how often the bar redraws
-constexpr int NUMERIC_PROGRESS_UPDATE_MS = 250;
+constexpr int NUMERIC_PROGRESS_UPDATE_MS = 250; 
 
 constexpr int TRACK_CHANGE_TRANSITION_MS = 300;
 
@@ -982,6 +982,12 @@ struct GlitchChannelBlock {
 	X(bool, show_progress_bar, true) \
 	X(long long, progress_fill_color, DEFAULT_COLOR_WHITE) \
 	X(long long, progress_bg_color, DEFAULT_COLOR_DARK_GREY) \
+	X(bool, progress_fill_outline_enabled, false) \
+	X(int, progress_fill_outline_size, DEFAULT_TEXT_OUTLINE_SIZE_PX) \
+	X(long long, progress_fill_outline_color, DEFAULT_COLOR_BLACK) \
+	X(bool, progress_bg_outline_enabled, false) \
+	X(int, progress_bg_outline_size, DEFAULT_TEXT_OUTLINE_SIZE_PX) \
+	X(long long, progress_bg_outline_color, DEFAULT_COLOR_BLACK) \
 	X(bool, track_change_animation_enabled, true) \
 	X(bool, autohide_enabled, false) \
 	X(int, autohide_after_s, DEFAULT_AUTOHIDE_AFTER_S) \
@@ -1336,6 +1342,13 @@ static float DigitCenterOffset(Font &font)
 	return bounds.Y + bounds.Height * 0.5f;
 }
 
+static void StrokePath(Graphics &g, const GraphicsPath &path, long long color, int size)
+{
+	Pen pen(ObsColorToGdip(color), (REAL)size);
+	pen.SetLineJoin(LineJoinRound);
+	g.DrawPath(&pen, &path);
+}
+
 static void DrawProgressBar(Graphics &g, spotify_source *ctx, const AppearanceSettings &s, const Rect &barRect)
 {
 	if (!s.show_progress_bar || barRect.Width <= 0 || barRect.Height <= 0)
@@ -1350,6 +1363,8 @@ static void DrawProgressBar(Graphics &g, spotify_source *ctx, const AppearanceSe
 	GraphicsPath bgPath;
 	AddRoundedRectDimension(bgPath, barRect, barRect.Height / 2);
 	g.FillPath(&bgBrush, &bgPath);
+	if (s.progress_bg_outline_enabled)
+		StrokePath(g, bgPath, s.progress_bg_outline_color, s.progress_bg_outline_size);
 
 	int fillWidth = (int)std::lround(barRect.Width * frac);
 	if (fillWidth > 0) {
@@ -1359,6 +1374,8 @@ static void DrawProgressBar(Graphics &g, spotify_source *ctx, const AppearanceSe
 		GraphicsPath fillPath;
 		AddRoundedRectDimension(fillPath, fillRect, barRect.Height / 2);
 		g.FillPath(&fillBrush, &fillPath);
+		if (s.progress_fill_outline_enabled)
+			StrokePath(g, fillPath, s.progress_fill_outline_color, s.progress_fill_outline_size);
 	}
 }
 
@@ -3561,6 +3578,10 @@ static const char *const kSettingsIntKeys[] = {
 	"time_outline_size",
 	"time_outline_color",
 	"time_line_spacing",
+	"progress_fill_outline_size",
+	"progress_fill_outline_color",
+	"progress_bg_outline_size",
+	"progress_bg_outline_color",
 	"album_art_bg_blur",
 	"vhs_intensity",
 	"vhs_chroma_aberration",
@@ -3624,6 +3645,8 @@ static const char *const kSettingsBoolKeys[] = {
 	"album_outline_enabled",
 	"show_numeric_progress",
 	"time_outline_enabled",
+	"progress_fill_outline_enabled",
+	"progress_bg_outline_enabled",
 	"use_album_art_as_bg",
 };
 
@@ -3924,6 +3947,12 @@ static void apply_settings(spotify_source *ctx, obs_data_t *settings)
 	ctx->show_numeric_progress = obs_data_get_bool(settings, "show_numeric_progress");
 	ctx->progress_fill_color = obs_data_get_int(settings, "progress_fill_color");
 	ctx->progress_bg_color = obs_data_get_int(settings, "progress_bg_color");
+	ctx->progress_fill_outline_enabled = obs_data_get_bool(settings, "progress_fill_outline_enabled");
+	ctx->progress_fill_outline_size = std::clamp((int)obs_data_get_int(settings, "progress_fill_outline_size"), 1, 50);
+	ctx->progress_fill_outline_color = obs_data_get_int(settings, "progress_fill_outline_color");
+	ctx->progress_bg_outline_enabled = obs_data_get_bool(settings, "progress_bg_outline_enabled");
+	ctx->progress_bg_outline_size = std::clamp((int)obs_data_get_int(settings, "progress_bg_outline_size"), 1, 50);
+	ctx->progress_bg_outline_color = obs_data_get_int(settings, "progress_bg_outline_color");
 
 	ctx->track_change_animation_enabled = obs_data_get_bool(settings, "track_change_animation_enabled");
 
@@ -4131,6 +4160,12 @@ static void spotify_source_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, "show_numeric_progress", false);
 	obs_data_set_default_int(settings, "progress_fill_color", DEFAULT_COLOR_WHITE);
 	obs_data_set_default_int(settings, "progress_bg_color", DEFAULT_COLOR_DARK_GREY);
+	obs_data_set_default_bool(settings, "progress_fill_outline_enabled", false);
+	obs_data_set_default_int(settings, "progress_fill_outline_size", DEFAULT_TEXT_OUTLINE_SIZE_PX);
+	obs_data_set_default_int(settings, "progress_fill_outline_color", DEFAULT_COLOR_BLACK);
+	obs_data_set_default_bool(settings, "progress_bg_outline_enabled", false);
+	obs_data_set_default_int(settings, "progress_bg_outline_size", DEFAULT_TEXT_OUTLINE_SIZE_PX);
+	obs_data_set_default_int(settings, "progress_bg_outline_color", DEFAULT_COLOR_BLACK);
 
 	obs_data_set_default_bool(settings, "track_change_animation_enabled", true);
 
@@ -4195,6 +4230,22 @@ static bool title_outline_enabled_modified(obs_properties_t *props, obs_property
 	bool enabled = obs_data_get_bool(settings, "title_outline_enabled");
 	obs_property_set_enabled(obs_properties_get(props, "title_outline_size"), enabled);
 	obs_property_set_enabled(obs_properties_get(props, "title_outline_color"), enabled);
+	return true;
+}
+
+static bool progress_fill_outline_enabled_modified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
+{
+	bool enabled = obs_data_get_bool(settings, "progress_fill_outline_enabled");
+	obs_property_set_enabled(obs_properties_get(props, "progress_fill_outline_size"), enabled);
+	obs_property_set_enabled(obs_properties_get(props, "progress_fill_outline_color"), enabled);
+	return true;
+}
+
+static bool progress_bg_outline_enabled_modified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
+{
+	bool enabled = obs_data_get_bool(settings, "progress_bg_outline_enabled");
+	obs_property_set_enabled(obs_properties_get(props, "progress_bg_outline_size"), enabled);
+	obs_property_set_enabled(obs_properties_get(props, "progress_bg_outline_color"), enabled);
 	return true;
 }
 
@@ -4438,7 +4489,15 @@ static void spotify_source_properties_impl(obs_properties_t *props, void *data)
 	obs_properties_add_int(props, "scroll_speed_ms", obs_module_text("ScrollSpeed"), 50, 5000, 10);
 	obs_properties_add_bool(props, "smooth_text_scrolling", obs_module_text("SmoothTextScrolling"));
 	obs_properties_add_color_alpha(props, "progress_fill_color", obs_module_text("ProgressFillColor"));
+	obs_property_t *progress_fill_outline_enabled_prop = obs_properties_add_bool(props, "progress_fill_outline_enabled", obs_module_text("ProgressFillOutlineEnabled"));
+	obs_properties_add_int(props, "progress_fill_outline_size", obs_module_text("ProgressFillOutlineSize"), 1, 50, 1);
+	obs_properties_add_color_alpha(props, "progress_fill_outline_color", obs_module_text("ProgressFillOutlineColor"));
+	obs_property_set_modified_callback(progress_fill_outline_enabled_prop, progress_fill_outline_enabled_modified);
 	obs_properties_add_color_alpha(props, "progress_bg_color", obs_module_text("ProgressBackgroundColor"));
+	obs_property_t *progress_bg_outline_enabled_prop = obs_properties_add_bool(props, "progress_bg_outline_enabled", obs_module_text("ProgressBackgroundOutlineEnabled"));
+	obs_properties_add_int(props, "progress_bg_outline_size", obs_module_text("ProgressBackgroundOutlineSize"), 1, 50, 1);
+	obs_properties_add_color_alpha(props, "progress_bg_outline_color", obs_module_text("ProgressBackgroundOutlineColor"));
+	obs_property_set_modified_callback(progress_bg_outline_enabled_prop, progress_bg_outline_enabled_modified);
 	obs_properties_add_int(props, "progress_bar_height", obs_module_text("ProgressBarHeight"), 2, 1000, 1);
 	obs_properties_add_int(props, "progress_bar_gap", obs_module_text("ProgressBarGap"), -1000, 1000, 1);
 	obs_property_t *vu_prop = obs_properties_add_bool(props, "vu_meter_enabled", obs_module_text("ShowVUMeter"));
