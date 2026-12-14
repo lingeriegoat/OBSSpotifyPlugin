@@ -44,7 +44,7 @@ The installation process for both `modern` and `legacy` are identical, you will 
 
 For OBS Portable versions, there are now also 2 packages as OBS has finalized what the portable versions file structure will be. `_portable_legacy` is for OBS portable versions 32 and under. `_portable_modern` is for OBS portable versions 33 and up.
 
-For OBS portable 32 and under, unzip the `_portable_legacy` package files into your root OBS directory, choosing to merging folders when asked.
+For OBS portable 32 and under, unzip the `_portable_legacy` package files into your root OBS directory, choosing to merge folders when asked.
 
 For OBS portable 33 and up, unzip the `_portable_modern` package files into the new "plugins" folder in the root of your OBS portable installation directory.
 
@@ -119,11 +119,11 @@ Yes. You need to enable the option "Enable Browser Media Sources?". Please read 
 
 <img width="722" height="274" alt="image" src="https://github.com/user-attachments/assets/86669b3f-613c-4514-96fc-bfb4686143f9" />
 
-Browsers are chosen in ranked ordering, just as the normal music sources are. The ranking is:
+Browsers are chosen in ranked ordering, just as the normal music sources are. The default ranking is:
 
 `"operagx", "opera", "brave", "safari", "msedge", "explorer", "firefox", "308046B0AF4A39CB", "chrome"`
 
-meaning that Opera will be chosen before Chrome. 
+meaning that Opera will be chosen before Chrome. You can change this ordering by editing the `media-sources-browser.txt` file in the `.\data` folder.
 
 Browsers will ONLY be considered a valid candidate if you have the option enabled, and ONLY if no "traditional" music source is found first (spotify desktop, youtube music desktop, etc).
 
@@ -133,16 +133,9 @@ Browsers will ONLY be considered a valid candidate if you have the option enable
 
 ## I am using [some program] to play music, can you add support for it?
 
-If it supports sending data to SMTC (press win+A, and if your program appears in the media panel, it is compatible), you can now do this yourself! See below.
+If it supports sending data to SMTC (press win+A, and if your program appears in the media panel, it is compatible), you can now do this yourself!
 
 If your program does not support sending data to Windows SMTC, you will need to ask the developer of that program to add support.
-
-
-
-
-## I dont like the priority you have chosen for sources! I want my preferred program to be the highest priority!
-
-Both the possible music sources and the priority ordering of said sources can now be directly configured by the user, by editing 2 simple flat files found in the plugins data directory.
 
 Once the plugin is installed, the source lists can be found in `<obs root install>/data/obs-plugins/obs-spotify-overlay-plugin/media-sources-browser.txt` and `<obs root install>/data/obs-plugins/obs-spotify-overlay-plugin/media-sources-music.txt`
 
@@ -202,7 +195,7 @@ The other possibility is that you are using an unsupported music source. If this
 
 ## The plugin is not loading at all!
 
-The most likely cause is that windows defender has blocked the DLL entirely. Go to your OBS plugins folder (by default, its `C:\Program Files\obs-studio\obs-plugins\64bit`) and look for `obs-spotify-overlay-plugin.dll`. Right click on it, select "Properties", select "Unblock", and then press apply.
+The most likely cause is that windows defender has blocked the DLL entirely. Go to your OBS plugins folder (by default, its `C:\ProgramData\obs-studio\plugins\obs-spotify-overlay-plugin`) and look for `obs-spotify-overlay-plugin.dll`. it may be in the `\bin` folder depending on which package you have installed. Right click the `obs-spotify-overlay-plugin.dll` file, select "Properties", select "Unblock", and then press apply.
 
 If you dont see the DLL there at all, then microsoft defender or some other anti-virus has likely removed it. Look up instructions for your particular anti-virus on how to resolve this, or extract another copy of it from the zip file, paste it in this folder manually, watch for any messages from your anti-virus, then follow its instructions to have it ignore this file.
 
@@ -222,7 +215,7 @@ Please create an issue here on github or a post on the OBS forums thread (https:
 
 Version 2.0 and up compile identically to any other OBS plugin, no special features or libraries necessary. Follow their guide for getting started with plugin development.
 
-The basics are: clone this repo and then run `cmake --build --preset windows-x64 --config Release` in the root directory.
+The basics are: clone this repo and then run `cmake --build --preset windows-x64 --config Release` in the root directory. This will create and package all 4 builds into the `.\build_x64\Plugin_Release` folder.
 
 1.X will require additional libraries to build, or precompiled binaries.
 
